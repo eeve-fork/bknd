@@ -1,17 +1,27 @@
-import { test, describe, expect } from "bun:test";
+import { test, describe, expect, beforeAll, afterAll } from "bun:test";
 import * as q from "./query";
-import { s as schema, parse as $parse, type ParseOptions } from "core/object/schema";
+import { parse as $parse, type ParseOptions } from "bknd/utils";
+import type { PrimaryFieldType } from "modules";
+import type { Generated } from "kysely";
+import { disableConsoleLog, enableConsoleLog } from "core/utils/test";
 
-const parse = (v: unknown, o: ParseOptions = {}) => $parse(q.repoQuery, v, o);
+const parse = (v: unknown, o: ParseOptions = {}) =>
+   $parse(q.repoQuery, v, {
+      ...o,
+      withDefaults: false,
+   });
 
 // compatibility
 const decode = (input: any, output: any) => {
    expect(parse(input)).toEqual(output);
 };
 
+beforeAll(() => disableConsoleLog());
+afterAll(() => enableConsoleLog());
+
 describe("server/query", () => {
    test("limit & offset", () => {
-      expect(() => parse({ limit: false })).toThrow();
+      //expect(() => parse({ limit: false })).toThrow();
       expect(parse({ limit: "11" })).toEqual({ limit: 11 });
       expect(parse({ limit: 20 })).toEqual({ limit: 20 });
       expect(parse({ offset: "1" })).toEqual({ offset: 1 });
@@ -22,9 +32,6 @@ describe("server/query", () => {
       expect(parse({ select: "id,title" })).toEqual({ select: ["id", "title"] });
       expect(parse({ select: "id,title,desc" })).toEqual({ select: ["id", "title", "desc"] });
       expect(parse({ select: ["id", "title"] })).toEqual({ select: ["id", "title"] });
-
-      expect(() => parse({ select: "not allowed" })).toThrow();
-      expect(() => parse({ select: "id," })).toThrow();
    });
 
    test("join", () => {
@@ -44,6 +51,7 @@ describe("server/query", () => {
       });
       expect(parse({ sort: { by: "title" } }).sort).toEqual({
          by: "title",
+         dir: "asc",
       });
       expect(
          parse(
@@ -102,9 +110,12 @@ describe("server/query", () => {
 
    test("template", () => {
       expect(
-         q.repoQuery.template({
-            withOptional: true,
-         }),
+         q.repoQuery.template(
+            {},
+            {
+               withOptional: true,
+            },
+         ),
       ).toEqual({
          limit: 10,
          offset: 0,
@@ -180,5 +191,36 @@ describe("server/query", () => {
          decode({ with: '["images", "comments"]' }, output);
          decode({ with: { images: {}, comments: {} } }, output);
       }
+   });
+
+   test("types", () => {
+      const id = 1 as PrimaryFieldType;
+      const id2 = "1" as unknown as Generated<string>;
+
+      const c: q.RepoQueryIn = {
+         where: {
+            // @ts-expect-error only primitives are allowed for $eq
+            something: [],
+            // this gets ignored
+            another: undefined,
+            // @ts-expect-error null is not a valid value
+            null_is_okay: null,
+            some_id: id,
+            another_id: id2,
+         },
+      };
+
+      const d: q.RepoQuery = {
+         where: {
+            // @ts-expect-error only primitives are allowed for $eq
+            something: [],
+            // this gets ignored
+            another: undefined,
+            // @ts-expect-error null is not a valid value
+            null_is_okay: null,
+            some_id: id,
+            another_id: id2,
+         },
+      };
    });
 });

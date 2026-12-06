@@ -1,0 +1,12 @@
+{
+  "pages": [
+    "nextjs",
+    "react-router",
+    "astro",
+    "sveltekit",
+    "tanstack-start",
+    "vite",
+    "nuxt",
+    "solid-start"
+  ]
+}

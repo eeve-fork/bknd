@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Entity, NumberField, TextField } from "data";
-import * as p from "data/prototype";
+import { Entity } from "data/entities";
+import { NumberField, TextField } from "data/fields";
 
 describe("[data] Entity", async () => {
    const entity = new Entity("test", [
@@ -46,9 +46,5 @@ describe("[data] Entity", async () => {
       const field = new TextField("new_field");
       entity.addField(field);
       expect(entity.getField("new_field")).toBe(field);
-   });
-
-   test.only("types", async () => {
-      console.log(entity.toTypes());
    });
 });

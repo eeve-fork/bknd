@@ -6,19 +6,18 @@ import {
    type CompiledQuery,
    type DatabaseIntrospector,
    type Dialect,
-   type Expression,
    type Kysely,
    type KyselyPlugin,
    type OnModifyForeignAction,
    type QueryResult,
-   type RawBuilder,
    type SelectQueryBuilder,
    type SelectQueryNode,
-   type Simplify,
    sql,
 } from "kysely";
+import type { jsonArrayFrom, jsonBuildObject, jsonObjectFrom } from "kysely/helpers/sqlite";
 import type { BaseIntrospector, BaseIntrospectorConfig } from "./BaseIntrospector";
-import type { Constructor, DB } from "core";
+import type { DB } from "bknd";
+import type { Constructor } from "core/registry/Registry";
 import { KyselyPluginRunner } from "data/plugins/KyselyPluginRunner";
 import type { Field } from "data/fields/Field";
 
@@ -38,7 +37,7 @@ export interface SelectQueryBuilderExpression<O> extends AliasableExpression<O> 
 
 export type SchemaResponse = [string, ColumnDataType, ColumnBuilderCallback] | undefined;
 
-const FieldSpecTypes = [
+export const FieldSpecTypes = [
    "text",
    "integer",
    "real",
@@ -69,15 +68,9 @@ export type IndexSpec = {
 };
 
 export type DbFunctions = {
-   jsonObjectFrom<O>(expr: SelectQueryBuilderExpression<O>): RawBuilder<Simplify<O> | null>;
-   jsonArrayFrom<O>(expr: SelectQueryBuilderExpression<O>): RawBuilder<Simplify<O>[]>;
-   jsonBuildObject<O extends Record<string, Expression<unknown>>>(
-      obj: O,
-   ): RawBuilder<
-      Simplify<{
-         [K in keyof O]: O[K] extends Expression<infer V> ? V : never;
-      }>
-   >;
+   jsonObjectFrom: typeof jsonObjectFrom;
+   jsonArrayFrom: typeof jsonArrayFrom;
+   jsonBuildObject: typeof jsonBuildObject;
 };
 
 export type ConnQuery = CompiledQuery | Compilable;
@@ -228,4 +221,16 @@ export function customIntrospector<T extends Constructor<Dialect>>(
          })(...args);
       },
    };
+}
+
+export class DummyConnection extends Connection {
+   override name = "dummy";
+
+   constructor() {
+      super(undefined as any);
+   }
+
+   override getFieldSchema(): SchemaResponse {
+      throw new Error("Method not implemented.");
+   }
 }

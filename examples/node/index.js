@@ -7,9 +7,9 @@ import { serve } from "bknd/adapter/node";
 /** @type {import("bknd/adapter/node").NodeBkndConfig} */
 const config = {
    connection: {
-      url: "file:data.db",
+      url: "data.db",
    },
-   initialConfig: {
+   config: {
       media: {
          enabled: true,
          adapter: {

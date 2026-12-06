@@ -1,4 +1,4 @@
-import { Permission } from "core";
+import { Permission } from "auth/authorize/Permission";
 
 export const readFile = new Permission("media.file.read");
 export const listFiles = new Permission("media.file.list");

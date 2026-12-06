@@ -1,12 +1,5 @@
-import { config } from "core";
-import {
-   $console,
-   type Static,
-   StringEnum,
-   parse,
-   snakeToPascalWithSpaces,
-   transformObject,
-} from "core/utils";
+import { config } from "core/config";
+import { snakeToPascalWithSpaces, transformObject, $console, s, parse } from "bknd/utils";
 import {
    type Field,
    PrimaryField,
@@ -14,25 +7,23 @@ import {
    type TActionContext,
    type TRenderContext,
 } from "../fields";
-import * as tbbox from "@sinclair/typebox";
-const { Type } = tbbox;
 
 // @todo: entity must be migrated to typebox
-export const entityConfigSchema = Type.Object(
-   {
-      name: Type.Optional(Type.String()),
-      name_singular: Type.Optional(Type.String()),
-      description: Type.Optional(Type.String()),
-      sort_field: Type.Optional(Type.String({ default: config.data.default_primary_field })),
-      sort_dir: Type.Optional(StringEnum(["asc", "desc"], { default: "asc" })),
-      primary_format: Type.Optional(StringEnum(primaryFieldTypes)),
-   },
-   {
-      additionalProperties: false,
-   },
-);
+export const entityConfigSchema = s
+   .strictObject(
+      {
+         name: s.string(),
+         name_singular: s.string(),
+         description: s.string(),
+         sort_field: s.string({ default: config.data.default_primary_field }),
+         sort_dir: s.string({ enum: ["asc", "desc"], default: "asc" }),
+         primary_format: s.string({ enum: primaryFieldTypes }),
+      },
+      { default: {} },
+   )
+   .partial();
 
-export type EntityConfig = Static<typeof entityConfigSchema>;
+export type EntityConfig = s.Static<typeof entityConfigSchema>;
 
 export type EntityData = Record<string, any>;
 export type EntityJSON = ReturnType<Entity["toJSON"]>;
@@ -145,8 +136,10 @@ export class Entity<
          .map((field) => (alias ? `${alias}.${field.name} as ${field.name}` : field.name));
    }
 
-   getFillableFields(context?: TActionContext, include_virtual?: boolean): Field[] {
-      return this.getFields(include_virtual).filter((field) => field.isFillable(context));
+   getFillableFields(context?: "create" | "update", include_virtual?: boolean): Field[] {
+      return this.getFields({ virtual: include_virtual }).filter((field) =>
+         field.isFillable(context),
+      );
    }
 
    getRequiredFields(): Field[] {
@@ -198,9 +191,15 @@ export class Entity<
       return this.fields.findIndex((field) => field.name === name) !== -1;
    }
 
-   getFields(include_virtual: boolean = false): Field[] {
-      if (include_virtual) return this.fields;
-      return this.fields.filter((f) => !f.isVirtual());
+   getFields({
+      virtual = false,
+      primary = true,
+   }: { virtual?: boolean; primary?: boolean } = {}): Field[] {
+      return this.fields.filter((f) => {
+         if (!virtual && f.isVirtual()) return false;
+         if (!primary && f instanceof PrimaryField) return false;
+         return true;
+      });
    }
 
    addField(field: Field) {
@@ -240,7 +239,7 @@ export class Entity<
          }
       }
 
-      const fields = this.getFillableFields(context, false);
+      const fields = this.getFillableFields(context as any, false);
 
       if (options?.ignoreUnknown !== true) {
          const field_names = fields.map((f) => f.name);
@@ -284,12 +283,14 @@ export class Entity<
             fields = this.getFillableFields(options.context);
             break;
          default:
-            fields = this.getFields(true);
+            fields = this.getFields({ virtual: true });
       }
 
       const _fields = Object.fromEntries(fields.map((field) => [field.name, field]));
-      const schema = Type.Object(
-         transformObject(_fields, (field) => {
+      const schema = {
+         type: "object",
+         additionalProperties: false,
+         properties: transformObject(_fields, (field) => {
             const fillable = field.isFillable(options?.context);
             return {
                title: field.config.label,
@@ -299,8 +300,7 @@ export class Entity<
                ...field.toJsonSchema(),
             };
          }),
-         { additionalProperties: false },
-      );
+      };
 
       return options?.clean ? JSON.parse(JSON.stringify(schema)) : schema;
    }

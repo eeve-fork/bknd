@@ -1,4 +1,4 @@
-import type { DB } from "core";
+import type { DB } from "bknd";
 import {
    type ComponentPropsWithRef,
    createContext,
@@ -9,12 +9,12 @@ import {
    useEffect,
    useMemo,
    useRef,
-   useState,
 } from "react";
+import { isFileAccepted } from "bknd/utils";
 import { type FileWithPath, useDropzone } from "./use-dropzone";
 import { checkMaxReached } from "./helper";
 import { DropzoneInner } from "./DropzoneInner";
-import { createDropzoneStore } from "ui/elements/media/dropzone-state";
+import { createDropzoneStore } from "./dropzone-state";
 import { useStore } from "zustand";
 
 export type FileState = {
@@ -37,31 +37,85 @@ export type DropzoneRenderProps = {
       uploadFile: (file: { path: string }) => Promise<void>;
       deleteFile: (file: { path: string }) => Promise<void>;
       openFileInput: () => void;
+      addFiles: (files: (File | FileWithPath)[]) => void;
    };
    showPlaceholder: boolean;
    onClick?: (file: { path: string }) => void;
    footer?: ReactNode;
-   dropzoneProps: Pick<DropzoneProps, "maxItems" | "placeholder" | "autoUpload" | "flow">;
+   dropzoneProps: Pick<
+      DropzoneProps,
+      "maxItems" | "placeholder" | "autoUpload" | "flow" | "allowedMimeTypes"
+   >;
 };
 
 export type DropzoneProps = {
+   /**
+    * Get the upload info for a file
+    */
    getUploadInfo: (file: { path: string }) => { url: string; headers?: Headers; method?: string };
+   /**
+    * Handle the deletion of a file
+    */
    handleDelete: (file: { path: string }) => Promise<boolean>;
+   /**
+    * The initial items to display
+    */
    initialItems?: FileState[];
-   flow?: "start" | "end";
+   /**
+    * Maximum number of media items that can be uploaded
+    */
    maxItems?: number;
+   /**
+    * The allowed mime types
+    */
    allowedMimeTypes?: string[];
+   /**
+    * If true, the media item will be overwritten on entity media uploads if limit was reached
+    */
    overwrite?: boolean;
+   /**
+    * If true, the media items will be uploaded automatically
+    */
    autoUpload?: boolean;
+   /**
+    * Whether to add new items to the start or end of the list
+    * @default "start"
+    */
+   flow?: "start" | "end";
+   /**
+    * The on rejected callback
+    */
    onRejected?: (files: FileWithPath[]) => void;
+   /**
+    * The on deleted callback
+    */
    onDeleted?: (file: { path: string }) => void;
-   onUploaded?: (files: FileStateWithData[]) => void;
+   /**
+    * The on uploaded all callback
+    */
+   onUploadedAll?: (files: FileStateWithData[]) => void;
+   /**
+    * The on uploaded callback
+    */
+   onUploaded?: (file: FileStateWithData) => void;
+   /**
+    * The on clicked callback
+    */
    onClick?: (file: FileState) => void;
+   /**
+    * The placeholder to use
+    */
    placeholder?: {
       show?: boolean;
       text?: string;
    };
+   /**
+    * The footer to render
+    */
    footer?: ReactNode;
+   /**
+    * The children to render
+    */
    children?: ReactNode | ((props: DropzoneRenderProps) => ReactNode);
 };
 
@@ -86,6 +140,7 @@ export function Dropzone({
    placeholder,
    onRejected,
    onDeleted,
+   onUploadedAll,
    onUploaded,
    children,
    onClick,
@@ -99,6 +154,7 @@ export function Dropzone({
    const setIsOver = useStore(store, (state) => state.setIsOver);
    const uploading = useStore(store, (state) => state.uploading);
    const setFileState = useStore(store, (state) => state.setFileState);
+   const overrideFile = useStore(store, (state) => state.overrideFile);
    const removeFile = useStore(store, (state) => state.removeFile);
    const inputRef = useRef<HTMLInputElement>(null);
 
@@ -117,14 +173,21 @@ export function Dropzone({
 
       return specs.every((spec) => {
          if (spec.kind !== "file") {
+            console.warn("file not accepted: not a file", spec.kind);
             return false;
          }
-         return !(allowedMimeTypes && !allowedMimeTypes.includes(spec.type));
+         if (allowedMimeTypes && allowedMimeTypes.length > 0) {
+            if (!isFileAccepted(i, allowedMimeTypes)) {
+               console.warn("file not accepted: not allowed mimetype", spec.type);
+               return false;
+            }
+         }
+         return true;
       });
    }
 
-   const { handleFileInputChange, ref } = useDropzone({
-      onDropped: (newFiles: FileWithPath[]) => {
+   const addFiles = useCallback(
+      (newFiles: (File | FileWithPath)[]) => {
          console.log("onDropped", newFiles);
          if (!isAllowed(newFiles)) return;
 
@@ -162,10 +225,10 @@ export function Dropzone({
             // prep new files
             const currentPaths = _prev.map((f) => f.path);
             const filteredFiles: FileState[] = newFiles
-               .filter((f) => f.path && !currentPaths.includes(f.path))
+               .filter((f) => !("path" in f) || (f.path && !currentPaths.includes(f.path)))
                .map((f) => ({
                   body: f,
-                  path: f.path!,
+                  path: "path" in f ? f.path! : f.name,
                   name: f.name,
                   size: f.size,
                   type: f.type,
@@ -183,6 +246,14 @@ export function Dropzone({
 
             return updatedFiles;
          });
+      },
+      [autoUpload, flow, maxItems, overwrite],
+   );
+
+   const { handleFileInputChange, ref } = useDropzone({
+      onDropped: (newFiles: FileWithPath[]) => {
+         console.log("onDropped", newFiles);
+         addFiles(newFiles);
       },
       onOver: (items) => {
          if (!isAllowed(items)) {
@@ -220,13 +291,15 @@ export function Dropzone({
                const uploaded: FileStateWithData[] = [];
                for (const file of pendingFiles) {
                   try {
-                     uploaded.push(await uploadFileProgress(file));
+                     const progress = await uploadFileProgress(file);
+                     uploaded.push(progress);
+                     onUploaded?.(progress);
                   } catch (e) {
                      handleUploadError(e);
                   }
                }
                setUploading(false);
-               onUploaded?.(uploaded);
+               onUploadedAll?.(uploaded);
             }
          })();
       }
@@ -297,7 +370,7 @@ export function Dropzone({
                      state: "uploaded",
                   };
 
-                  setFileState(file.path, newState.state);
+                  overrideFile(file.path, newState);
                   resolve({ ...response, ...file, ...newState });
                } catch (e) {
                   setFileState(file.path, "uploaded", 1);
@@ -320,7 +393,9 @@ export function Dropzone({
          };
 
          xhr.setRequestHeader("Accept", "application/json");
-         xhr.send(file.body);
+         const formData = new FormData();
+         formData.append("file", file.body);
+         xhr.send(formData);
       });
    }
 
@@ -342,13 +417,16 @@ export function Dropzone({
 
    const uploadFile = useCallback(async (file: FileState) => {
       const result = await uploadFileProgress(file);
-      onUploaded?.([result]);
+      onUploadedAll?.([result]);
+      onUploaded?.(result);
    }, []);
 
    const openFileInput = useCallback(() => inputRef.current?.click(), [inputRef]);
    const showPlaceholder = useMemo(
       () =>
-         Boolean(placeholder?.show === true || !maxItems || (maxItems && files.length < maxItems)),
+         Boolean(
+            placeholder?.show !== false && (!maxItems || (maxItems && files.length < maxItems)),
+         ),
       [placeholder, maxItems, files.length],
    );
 
@@ -361,23 +439,26 @@ export function Dropzone({
             type: "file",
             multiple: !maxItems || maxItems > 1,
             onChange: handleFileInputChange,
+            accept: allowedMimeTypes?.join(","),
          },
          showPlaceholder,
          actions: {
             uploadFile,
             deleteFile,
             openFileInput,
+            addFiles,
          },
          dropzoneProps: {
             maxItems,
             placeholder,
             autoUpload,
             flow,
+            allowedMimeTypes,
          },
          onClick,
          footer,
       }),
-      [maxItems, flow, placeholder, autoUpload, footer],
+      [maxItems, files.length, flow, placeholder, autoUpload, footer, allowedMimeTypes],
    ) as unknown as DropzoneRenderProps;
 
    return (
@@ -406,11 +487,13 @@ export const useDropzoneState = () => {
    const files = useStore(store, (state) => state.files);
    const isOver = useStore(store, (state) => state.isOver);
    const isOverAccepted = useStore(store, (state) => state.isOverAccepted);
+   const uploading = useStore(store, (state) => state.uploading);
 
    return {
       files,
       isOver,
       isOverAccepted,
+      uploading,
    };
 };
 

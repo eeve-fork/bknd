@@ -1,23 +1,30 @@
-import type { AppEntity } from "core";
-import { $console } from "core/utils";
-import type { Entity, EntityManager } from "data";
-import { type FileUploadedEventData, Storage, type StorageAdapter, MediaPermissions } from "media";
+import type { AppEntity, FileUploadedEventData, StorageAdapter } from "bknd";
+import { $console } from "bknd/utils";
+import type { Entity, EntityManager } from "data/entities";
+import { Storage } from "media/storage/Storage";
 import { Module } from "modules/Module";
 import { type FieldSchema, em, entity } from "../data/prototype";
 import { MediaController } from "./api/MediaController";
-import { buildMediaSchema, type mediaConfigSchema, registry } from "./media-schema";
+import { buildMediaSchema, registry, type TAppMediaConfig } from "./media-schema";
 import { mediaFields } from "./media-entities";
+import * as MediaPermissions from "media/media-permissions";
+import * as DatabaseEvents from "data/events";
 
+export type MediaFields = typeof AppMedia.mediaFields;
 export type MediaFieldSchema = FieldSchema<typeof AppMedia.mediaFields>;
-declare module "core" {
+declare module "bknd" {
    interface Media extends AppEntity, MediaFieldSchema {}
    interface DB {
       media: Media;
    }
 }
 
-export class AppMedia extends Module<typeof mediaConfigSchema> {
+// @todo: current workaround to make it all required
+export class AppMedia extends Module<Required<TAppMediaConfig>> {
    private _storage?: Storage;
+   options = {
+      body_max_size: null as number | null,
+   };
 
    override async build() {
       if (!this.config.enabled) {
@@ -135,6 +142,30 @@ export class AppMedia extends Module<typeof mediaConfigSchema> {
             $console.log("App:storage:file deleted", e.params);
          },
          { mode: "sync", id: "delete-data-media" },
+      );
+
+      emgr.onEvent(
+         DatabaseEvents.MutatorDeleteAfter,
+         async (e) => {
+            const { entity, data } = e.params;
+            const fields = entity.fields.filter((f) => f.type === "media");
+            if (fields.length > 0) {
+               const references = fields.map((f) => `${entity.name}.${f.name}`);
+               $console.log("App:storage:file cleaning up", {
+                  reference: { $in: references },
+                  entity_id: String(data.id),
+               });
+               const { data: deleted } = await em.mutator(media).deleteWhere({
+                  reference: { $in: references },
+                  entity_id: String(data.id),
+               });
+               for (const file of deleted) {
+                  await this.storage.deleteFile(file.path);
+               }
+               $console.log("App:storage:file cleaned up files:", deleted.length);
+            }
+         },
+         { mode: "async", id: "delete-data-media-after" },
       );
    }
 

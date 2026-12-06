@@ -1,4 +1,4 @@
-import { isDebug } from "core";
+import { isDebug } from "core/env";
 import { autoFormatString } from "core/utils";
 import { type ChangeEvent, useState } from "react";
 import {
@@ -60,12 +60,12 @@ const formOptions = {
 };
 
 function AuthStrategiesListInternal() {
+   const { readonly } = useBknd();
    const $auth = useBkndAuth();
    const config = $auth.config.strategies;
    const schema = $auth.schema.properties.strategies;
    const schemas = Object.fromEntries(
-      // @ts-ignore
-      $auth.schema.properties.strategies.additionalProperties.anyOf.map((s) => [
+      $auth.schema.properties.strategies?.additionalProperties?.anyOf.map((s) => [
          s.properties.type.const,
          s,
       ]),
@@ -76,7 +76,13 @@ function AuthStrategiesListInternal() {
    }
 
    return (
-      <Form schema={schema} initialValues={config} onSubmit={handleSubmit} options={formOptions}>
+      <Form
+         schema={schema as any}
+         initialValues={config}
+         onSubmit={handleSubmit}
+         options={formOptions}
+         readOnly={readonly}
+      >
          <Subscribe
             selector={(state) => ({
                dirty: state.dirty,
@@ -88,13 +94,15 @@ function AuthStrategiesListInternal() {
                <AppShell.SectionHeader
                   className="pl-4"
                   right={
-                     <Button
-                        variant="primary"
-                        type="submit"
-                        disabled={!dirty || errors || submitting}
-                     >
-                        Update
-                     </Button>
+                     !readonly && (
+                        <Button
+                           variant="primary"
+                           type="submit"
+                           disabled={!dirty || errors || submitting}
+                        >
+                           Update
+                        </Button>
+                     )
                   }
                >
                   Strategies

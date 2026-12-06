@@ -1,5 +1,5 @@
-import type { PrimaryFieldType } from "core";
-import { encodeSearch } from "core/utils";
+import type { PrimaryFieldType } from "bknd";
+import { encodeSearch } from "bknd/utils";
 import { useLocation, useRouter } from "wouter";
 import { useBknd } from "../client/BkndProvider";
 
@@ -95,13 +95,13 @@ export function useNavigate() {
                   window.location.href = url;
                   return;
                } else if ("target" in options) {
-                  const _url = window.location.origin + basepath + router.base + url;
+                  const _url = window.location.origin + router.base + url;
                   window.open(_url, options.target);
                   return;
                }
             }
 
-            const _url = options?.absolute ? `~/${basepath}${url}`.replace(/\/+/g, "/") : url;
+            const _url = options?.absolute ? `~/${app.options.basepath}/${app.options.admin_basepath}${url}`.replace(/\/+/g, "/") : url;
             const state = {
                ...options?.state,
                referrer: location,

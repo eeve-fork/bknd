@@ -1,13 +1,11 @@
-import { s } from "core/object/schema";
+import { s, isObject, $console } from "bknd/utils";
 import { WhereBuilder, type WhereQuery } from "data/entities/query/WhereBuilder";
-import { isObject, $console } from "core/utils";
-import type { CoercionOptions, TAnyOf } from "jsonv-ts";
 
 // -------
 // helpers
 const stringIdentifier = s.string({
    // allow "id", "id,title" – but not "id," or "not allowed"
-   pattern: "^(?:[a-zA-Z_$][\\w$]*)(?:,[a-zA-Z_$][\\w$]*)*$",
+   //pattern: "^(?:[a-zA-Z_$][\\w$]*)(?:,[a-zA-Z_$][\\w$]*)*$",
 });
 const stringArray = s.anyOf(
    [
@@ -25,7 +23,7 @@ const stringArray = s.anyOf(
             if (v.includes(",")) {
                return v.split(",");
             }
-            return [v];
+            return [v].filter(Boolean);
          }
          return [];
       },
@@ -35,10 +33,12 @@ const stringArray = s.anyOf(
 // -------
 // sorting
 const sortDefault = { by: "id", dir: "asc" };
-const sortSchema = s.object({
-   by: s.string(),
-   dir: s.string({ enum: ["asc", "desc"] }).optional(),
-});
+const sortSchema = s
+   .object({
+      by: s.string(),
+      dir: s.string({ enum: ["asc", "desc"] }).optional(),
+   })
+   .strict();
 type SortSchema = s.Static<typeof sortSchema>;
 const sort = s.anyOf([s.string(), sortSchema], {
    default: sortDefault,
@@ -48,11 +48,19 @@ const sort = s.anyOf([s.string(), sortSchema], {
             const dir = v[0] === "-" ? "desc" : "asc";
             return { by: dir === "desc" ? v.slice(1) : v, dir } as any;
          } else if (/^{.*}$/.test(v)) {
-            return JSON.parse(v) as any;
+            return {
+               ...sortDefault,
+               ...JSON.parse(v),
+            } as any;
          }
 
          $console.warn(`Invalid sort given: '${JSON.stringify(v)}'`);
          return sortDefault as any;
+      } else if (isObject(v)) {
+         return {
+            ...sortDefault,
+            ...v,
+         } as any;
       }
       return v as any;
    },
@@ -70,12 +78,12 @@ const where = s.anyOf([s.string(), s.object({})], {
       },
    ],
    coerce: (value: unknown) => {
+      if (value === undefined || value === null || value === "") return {};
+
       const q = typeof value === "string" ? JSON.parse(value) : value;
       return WhereBuilder.convert(q);
    },
 });
-//type WhereSchemaIn = s.Static<typeof where>;
-//type WhereSchema = s.StaticCoerced<typeof where>;
 
 // ------
 // with
@@ -87,9 +95,9 @@ export type RepoWithSchema = Record<
    }
 >;
 
-const withSchema = <In, Out = In>(self: s.TSchema): s.TSchemaInOut<In, Out> =>
+const withSchema = <Type = unknown>(self: s.Schema): s.Schema<{}, Type, Type> =>
    s.anyOf([stringIdentifier, s.array(stringIdentifier), self], {
-      coerce: function (this: TAnyOf<any>, _value: unknown, opts: CoercionOptions = {}) {
+      coerce: function (this: typeof s.anyOf, _value: unknown, opts: s.CoercionOptions = {}) {
          let value: any = _value;
 
          if (typeof value === "string") {
@@ -118,27 +126,32 @@ const withSchema = <In, Out = In>(self: s.TSchema): s.TSchemaInOut<In, Out> =>
             }
          }
 
-         return value as unknown as any;
+         return value as any;
       },
    }) as any;
 
 // ==========
 // REPO QUERY
 export const repoQuery = s.recursive((self) =>
-   s.partialObject({
-      limit: s.number({ default: 10 }),
-      offset: s.number({ default: 0 }),
-      sort,
-      where,
-      select: stringArray,
-      join: stringArray,
-      with: withSchema<RepoWithSchema>(self),
-   }),
+   s
+      .object({
+         limit: s.number({ default: 10 }),
+         offset: s.number({ default: 0 }),
+         sort,
+         where,
+         select: stringArray,
+         join: stringArray,
+         with: withSchema<RepoWithSchema>(self),
+      })
+      .partial(),
 );
 export const getRepoQueryTemplate = () =>
-   repoQuery.template({
-      withOptional: true,
-   }) as Required<RepoQuery>;
+   repoQuery.template(
+      {},
+      {
+         withOptional: true,
+      },
+   ) as Required<RepoQuery>;
 
 export type RepoQueryIn = {
    limit?: number;

@@ -1,37 +1,44 @@
-import { Exception, isDebug } from "core";
-import { type Static, StringEnum, $console } from "core/utils";
+import { Exception } from "core/errors";
+import { isDebug } from "core/env";
+import { $console, mcpLogLevels, s } from "bknd/utils";
+import { $object } from "modules/mcp";
 import { cors } from "hono/cors";
 import { Module } from "modules/Module";
-import * as tbbox from "@sinclair/typebox";
 import { AuthException } from "auth/errors";
-const { Type } = tbbox;
 
-const serverMethods = ["GET", "POST", "PATCH", "PUT", "DELETE"];
+const serverMethods = ["GET", "POST", "PATCH", "PUT", "DELETE"] as const;
 
-export const serverConfigSchema = Type.Object(
+export const serverConfigSchema = $object(
+   "config_server",
    {
-      cors: Type.Object(
-         {
-            origin: Type.String({ default: "*" }),
-            allow_methods: Type.Array(StringEnum(serverMethods), {
-               default: serverMethods,
-               uniqueItems: true,
-            }),
-            allow_headers: Type.Array(Type.String(), {
-               default: ["Content-Type", "Content-Length", "Authorization", "Accept"],
-            }),
-         },
-         { default: {}, additionalProperties: false },
-      ),
+      cors: s.strictObject({
+         origin: s.string({ default: "*" }),
+         allow_methods: s.array(s.string({ enum: serverMethods }), {
+            default: serverMethods,
+            uniqueItems: true,
+         }),
+         allow_headers: s.array(s.string(), {
+            default: ["Content-Type", "Content-Length", "Authorization", "Accept"],
+         }),
+         allow_credentials: s.boolean({ default: true }),
+      }),
+      mcp: s.strictObject({
+         enabled: s.boolean({ default: false }),
+         path: s.string({ default: "/api/system/mcp" }),
+         logLevel: s.string({
+            enum: mcpLogLevels,
+            default: "warning",
+         }),
+      }),
    },
    {
-      additionalProperties: false,
+      description: "Server configuration",
    },
-);
+).strict();
 
-export type AppServerConfig = Static<typeof serverConfigSchema>;
+export type AppServerConfig = s.Static<typeof serverConfigSchema>;
 
-export class AppServer extends Module<typeof serverConfigSchema> {
+export class AppServer extends Module<AppServerConfig> {
    override getRestrictedPaths() {
       return [];
    }
@@ -45,12 +52,19 @@ export class AppServer extends Module<typeof serverConfigSchema> {
    }
 
    override async build() {
+      const origin = this.config.cors.origin ?? "*";
+      const origins = origin.includes(",") ? origin.split(",").map((o) => o.trim()) : [origin];
+      const all_origins = origins.includes("*");
       this.client.use(
          "*",
          cors({
-            origin: this.config.cors.origin,
+            origin: (origin: string) => {
+               if (all_origins) return origin;
+               return origins.includes(origin) ? origin : undefined;
+            },
             allowMethods: this.config.cors.allow_methods,
             allowHeaders: this.config.cors.allow_headers,
+            credentials: this.config.cors.allow_credentials,
          }),
       );
 
@@ -78,6 +92,10 @@ export class AppServer extends Module<typeof serverConfigSchema> {
          }
 
          if (err instanceof AuthException) {
+            if (isDebug()) {
+               return c.json(err.toJSON(), err.code);
+            }
+
             return c.json(err.toJSON(), err.getSafeErrorAndCode().code);
          }
 
@@ -87,7 +105,10 @@ export class AppServer extends Module<typeof serverConfigSchema> {
 
          if (err instanceof Error) {
             if (isDebug()) {
-               return c.json({ error: err.message, stack: err.stack }, 500);
+               return c.json(
+                  { error: err.message, stack: err.stack?.split("\n").map((line) => line.trim()) },
+                  500,
+               );
             }
          }
 
